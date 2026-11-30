@@ -201,6 +201,12 @@ class Catalog {
   void setMetadata(String key, String value) =>
       db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)', [key, value]);
   String? get updated => metadata('updated');
+  DeckZone get lastDeckZone =>
+      DeckZone.values
+          .where((zone) => zone.name == metadata('lastDeckZone'))
+          .firstOrNull ??
+      DeckZone.sideboard;
+
   bool get deckSwipeFromRight => metadata('deckSwipeEdge') == 'right';
 
   bool get thumbnailGrid => metadata('thumbnailGrid') == '1';

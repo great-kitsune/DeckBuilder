@@ -219,6 +219,8 @@ class _DeckEditorState extends State<DeckEditor>
   @override
   void initState() {
     super.initState();
+    zone = widget.catalog.lastDeckZone;
+    swipeFromRight = widget.catalog.deckSwipeFromRight;
     pickerAnimation = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 240),
@@ -227,7 +229,7 @@ class _DeckEditorState extends State<DeckEditor>
   }
 
   bool swipeFromRight = false;
-  bool edgeDrag = false;
+  bool edgeDrag = false, closingPicker = false;
   double dragDistance = 0;
 
   @override
@@ -245,8 +247,8 @@ class _DeckEditorState extends State<DeckEditor>
             swipeFromRight = widget.catalog.deckSwipeFromRight;
             final x = details.localPosition.dx;
             edgeDrag = swipeFromRight
-                ? x >= constraints.maxWidth - 28
-                : x <= 28;
+                ? x >= constraints.maxWidth - 48
+                : x <= 48;
             dragDistance = 0;
           },
           onHorizontalDragUpdate: (details) {
@@ -254,12 +256,7 @@ class _DeckEditorState extends State<DeckEditor>
             dragDistance += details.delta.dx * (swipeFromRight ? -1 : 1);
             if (dragDistance < 48) return;
             edgeDrag = false;
-            setState(() {
-              zone = DeckZone.sideboard;
-              openedSearch = true;
-              picking = true;
-            });
-            pickerAnimation.forward(from: 0);
+            openPicker();
           },
           onHorizontalDragEnd: (_) => edgeDrag = false,
           onHorizontalDragCancel: () => edgeDrag = false,
@@ -269,7 +266,69 @@ class _DeckEditorState extends State<DeckEditor>
     );
   }
 
-  DeckZone zone = DeckZone.main;
+  void selectZone(DeckZone selected) {
+    widget.catalog.setMetadata('lastDeckZone', selected.name);
+    zone = selected;
+  }
+
+  void openPicker() {
+    if (picking || closingPicker) return;
+    setState(() {
+      swipeFromRight = widget.catalog.deckSwipeFromRight;
+      zone = widget.catalog.lastDeckZone;
+      openedSearch = true;
+      picking = true;
+    });
+    pickerAnimation.forward(from: 0);
+  }
+
+  Widget pickerHandle() {
+    final right = widget.catalog.deckSwipeFromRight;
+    return Align(
+      alignment: right ? Alignment.centerRight : Alignment.centerLeft,
+      child: Tooltip(
+        message: '카드 목록 열기 · 안쪽으로 밀기',
+        child: Semantics(
+          button: true,
+          label: '카드 목록 열기',
+          child: Material(
+            color: Theme.of(context).colorScheme.primaryContainer,
+            elevation: 3,
+            borderRadius: BorderRadius.horizontal(
+              left: right ? const Radius.circular(16) : Radius.zero,
+              right: right ? Radius.zero : const Radius.circular(16),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const ValueKey('deck-picker-handle'),
+              onTap: openPicker,
+              child: SizedBox(
+                width: 48,
+                height: 96,
+                child: Icon(
+                  right ? Icons.chevron_left : Icons.chevron_right,
+                  color: Theme.of(context).colorScheme.onPrimaryContainer,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget swipeToClose(Widget child) => GestureDetector(
+    behavior: HitTestBehavior.translucent,
+    onHorizontalDragDown: (_) => dragDistance = 0,
+    onHorizontalDragUpdate: (details) {
+      if (closingPicker) return;
+      dragDistance += details.delta.dx * (swipeFromRight ? 1 : -1);
+      if (dragDistance >= 48) closePicker();
+    },
+    child: child,
+  );
+
+  late DeckZone zone;
   bool picking = false, openedSearch = false;
 
   void change(VoidCallback write) {
@@ -338,9 +397,18 @@ class _DeckEditorState extends State<DeckEditor>
     }
   }
 
-  void closePicker() {
+  Future<void> closePicker() async {
+    if (closingPicker) return;
+    closingPicker = true;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => picking = false);
+    try {
+      await pickerAnimation.reverse().orCancel;
+      if (mounted) setState(() => picking = false);
+    } on TickerCanceled {
+      // The editor was disposed during the closing animation.
+    } finally {
+      closingPicker = false;
+    }
   }
 
   String amount(DeckZone zone, int quantity, int points) =>
@@ -459,7 +527,8 @@ class _DeckEditorState extends State<DeckEditor>
                           key: ValueKey('add-${group.name}'),
                           onPressed: () => setState(() {
                             pickerAnimation.value = 1;
-                            zone = group;
+                            swipeFromRight = widget.catalog.deckSwipeFromRight;
+                            selectZone(group);
                             openedSearch = true;
                             picking = !wide;
                           }),
@@ -509,7 +578,7 @@ class _DeckEditorState extends State<DeckEditor>
       children: [
         DropdownButton<DeckZone>(
           value: zone,
-          onChanged: (v) => setState(() => zone = v!),
+          onChanged: (v) => setState(() => selectZone(v!)),
           items: [
             for (final z in DeckZone.values)
               DropdownMenuItem(value: z, child: Text('${z.label}에 추가')),
@@ -564,21 +633,43 @@ class _DeckEditorState extends State<DeckEditor>
                     Expanded(child: contents(entries, counts, true)),
                   ],
                 )
-              : IndexedStack(
-                  index: showPicker ? 1 : 0,
+              : Stack(
+                  fit: StackFit.expand,
                   children: [
-                    swipeToOpen(contents(entries, counts, false)),
+                    IgnorePointer(
+                      ignoring: showPicker,
+                      child: ExcludeSemantics(
+                        excluding: showPicker,
+                        child: swipeToOpen(
+                          Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              contents(entries, counts, false),
+                              pickerHandle(),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                     if (openedSearch)
-                      ClipRect(
-                        child: SlideTransition(
-                          position:
-                              Tween<Offset>(
-                                    begin: Offset(swipeFromRight ? 1 : -1, 0),
-                                    end: Offset.zero,
-                                  )
-                                  .chain(CurveTween(curve: Curves.easeOutCubic))
-                                  .animate(pickerAnimation),
-                          child: search,
+                      Offstage(
+                        offstage: !showPicker,
+                        child: ClipRect(
+                          child: SlideTransition(
+                            position:
+                                Tween<Offset>(
+                                      begin: Offset(swipeFromRight ? 1 : -1, 0),
+                                      end: Offset.zero,
+                                    )
+                                    .chain(
+                                      CurveTween(curve: Curves.easeOutCubic),
+                                    )
+                                    .animate(pickerAnimation),
+                            child: Material(
+                              color: Theme.of(context).colorScheme.surface,
+                              child: swipeToClose(search),
+                            ),
+                          ),
                         ),
                       )
                     else

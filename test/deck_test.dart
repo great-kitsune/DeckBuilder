@@ -290,6 +290,7 @@ void main() {
       bool canAdd(String name) =>
           tester.widget<IconButton>(button('$name 한 장 추가')).onPressed != null;
       await pumpEditor(0);
+      await pickZone('main');
       expect(find.text('Sideboard · 5점'), findsOneWidget);
       expect(find.widgetWithText(ListTile, '2점'), findsOneWidget);
       expect(find.widgetWithText(ListTile, '3점'), findsOneWidget);

@@ -571,7 +571,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Text(
-                                  '선택한 가장자리에서 안쪽으로 밀면 사이드 덱에 추가할 카드 목록이 열립니다.',
+                                  '가장자리 손잡이를 안쪽으로 밀면 최근 선택한 구역의 카드 목록이 열립니다. 선택 이력이 없으면 사이드 덱으로 시작합니다.',
                                 ),
                                 DropdownButton<bool>(
                                   isExpanded: true,
@@ -579,11 +579,11 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
                                   items: const [
                                     DropdownMenuItem(
                                       value: false,
-                                      child: Text('왼쪽 가장자리 → · 오른손잡이'),
+                                      child: Text('왼쪽 가장자리 →'),
                                     ),
                                     DropdownMenuItem(
                                       value: true,
-                                      child: Text('← 오른쪽 가장자리 · 왼손잡이'),
+                                      child: Text('← 오른쪽 가장자리'),
                                     ),
                                   ],
                                   onChanged: (value) => setState(

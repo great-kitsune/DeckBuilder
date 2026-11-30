@@ -28,6 +28,8 @@ void main() {
     );
     expect(first.thumbnailGrid, false);
     expect(first.deckSwipeFromRight, false);
+    expect(first.lastDeckZone, DeckZone.sideboard);
+    first.setMetadata('lastDeckZone', 'main');
     first.setMetadata('deckSwipeEdge', 'right');
     first.setMetadata('thumbnailGrid', '1');
     first.db.close();
@@ -35,6 +37,7 @@ void main() {
     addTearDown(reopened.db.close);
     expect(reopened.thumbnailGrid, true);
     expect(reopened.deckSwipeFromRight, true);
+    expect(reopened.lastDeckZone, DeckZone.main);
   });
 
   test(
