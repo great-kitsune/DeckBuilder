@@ -201,6 +201,8 @@ class Catalog {
   void setMetadata(String key, String value) =>
       db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)', [key, value]);
   String? get updated => metadata('updated');
+  bool get deckSwipeFromRight => metadata('deckSwipeEdge') == 'right';
+
   bool get thumbnailGrid => metadata('thumbnailGrid') == '1';
 
   Map<String, List<String>> options() {

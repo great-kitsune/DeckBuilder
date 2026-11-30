@@ -565,6 +565,37 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
                               ),
                             ),
                           ),
+                          ListTile(
+                            title: const Text('덱 편집 · 카드 목록 열기'),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '선택한 가장자리에서 안쪽으로 밀면 사이드 덱에 추가할 카드 목록이 열립니다.',
+                                ),
+                                DropdownButton<bool>(
+                                  isExpanded: true,
+                                  value: library.deckSwipeFromRight,
+                                  items: const [
+                                    DropdownMenuItem(
+                                      value: false,
+                                      child: Text('왼쪽 가장자리 → · 오른손잡이'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: true,
+                                      child: Text('← 오른쪽 가장자리 · 왼손잡이'),
+                                    ),
+                                  ],
+                                  onChanged: (value) => setState(
+                                    () => library.setMetadata(
+                                      'deckSwipeEdge',
+                                      value! ? 'right' : 'left',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                           syncAction,
                           ListTile(
                             leading: const Icon(Icons.fact_check_outlined),

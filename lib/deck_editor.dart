@@ -212,7 +212,63 @@ class DeckEditor extends StatefulWidget {
   State<DeckEditor> createState() => _DeckEditorState();
 }
 
-class _DeckEditorState extends State<DeckEditor> {
+class _DeckEditorState extends State<DeckEditor>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController pickerAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    pickerAnimation = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+      value: 1,
+    );
+  }
+
+  bool swipeFromRight = false;
+  bool edgeDrag = false;
+  double dragDistance = 0;
+
+  @override
+  void dispose() {
+    pickerAnimation.dispose();
+    super.dispose();
+  }
+
+  Widget swipeToOpen(Widget child) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragDown: (details) {
+            swipeFromRight = widget.catalog.deckSwipeFromRight;
+            final x = details.localPosition.dx;
+            edgeDrag = swipeFromRight
+                ? x >= constraints.maxWidth - 28
+                : x <= 28;
+            dragDistance = 0;
+          },
+          onHorizontalDragUpdate: (details) {
+            if (!edgeDrag || picking) return;
+            dragDistance += details.delta.dx * (swipeFromRight ? -1 : 1);
+            if (dragDistance < 48) return;
+            edgeDrag = false;
+            setState(() {
+              zone = DeckZone.sideboard;
+              openedSearch = true;
+              picking = true;
+            });
+            pickerAnimation.forward(from: 0);
+          },
+          onHorizontalDragEnd: (_) => edgeDrag = false,
+          onHorizontalDragCancel: () => edgeDrag = false,
+          child: child,
+        );
+      },
+    );
+  }
+
   DeckZone zone = DeckZone.main;
   bool picking = false, openedSearch = false;
 
@@ -402,6 +458,7 @@ class _DeckEditorState extends State<DeckEditor> {
                           label: const Text('카드 추가'),
                           key: ValueKey('add-${group.name}'),
                           onPressed: () => setState(() {
+                            pickerAnimation.value = 1;
                             zone = group;
                             openedSearch = true;
                             picking = !wide;
@@ -510,8 +567,22 @@ class _DeckEditorState extends State<DeckEditor> {
               : IndexedStack(
                   index: showPicker ? 1 : 0,
                   children: [
-                    contents(entries, counts, false),
-                    if (openedSearch) search else const SizedBox.shrink(),
+                    swipeToOpen(contents(entries, counts, false)),
+                    if (openedSearch)
+                      ClipRect(
+                        child: SlideTransition(
+                          position:
+                              Tween<Offset>(
+                                    begin: Offset(swipeFromRight ? 1 : -1, 0),
+                                    end: Offset.zero,
+                                  )
+                                  .chain(CurveTween(curve: Curves.easeOutCubic))
+                                  .animate(pickerAnimation),
+                          child: search,
+                        ),
+                      )
+                    else
+                      const SizedBox.shrink(),
                   ],
                 ),
         ),
