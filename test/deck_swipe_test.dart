@@ -73,7 +73,48 @@ void main() {
               find.byType(DropdownButton<DeckZone>),
             )
             .value,
-        DeckZone.sideboard,
+        DeckZone.material,
+      );
+
+      // Outward swipes close the picker from either configured edge.
+      await tester.dragFrom(const Offset(200, 300), -inward);
+      await tester.pumpAndSettle();
+      expect(find.byType(DropdownButton<DeckZone>), findsNothing);
+      final handle = find.byKey(const ValueKey('deck-picker-handle'));
+      expect(handle, findsOneWidget);
+      expect(
+        tester.getCenter(handle).dx,
+        right ? greaterThan(350) : lessThan(50),
+      );
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DropdownButton<DeckZone>>(
+              find.byType(DropdownButton<DeckZone>),
+            )
+            .value,
+        DeckZone.material,
+      );
+      // Dropdown selection also becomes the most recently used zone.
+      tester
+          .widget<DropdownButton<DeckZone>>(
+            find.byType(DropdownButton<DeckZone>),
+          )
+          .onChanged!(DeckZone.main);
+      await tester.pumpAndSettle();
+      expect(c.lastDeckZone, DeckZone.main);
+      await tester.dragFrom(const Offset(200, 300), -inward);
+      await tester.pumpAndSettle();
+      await tester.drag(handle, inward);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DropdownButton<DeckZone>>(
+              find.byType(DropdownButton<DeckZone>),
+            )
+            .value,
+        DeckZone.main,
       );
       expect(tester.takeException(), isNull);
     });

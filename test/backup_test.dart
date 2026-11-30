@@ -32,6 +32,7 @@ void main() {
     source.addToDeck(id, DeckZone.sideboard, 'spoiler', null);
     source.setMetadata('thumbnailGrid', '1');
     source.setMetadata('deckSwipeEdge', 'right');
+    source.setMetadata('lastDeckZone', 'material');
     source.setMetadata('updated', 'yesterday');
     source.recordManifest();
   });
@@ -58,6 +59,7 @@ void main() {
       );
       expect(fresh.thumbnailGrid, true);
       expect(fresh.deckSwipeFromRight, true);
+      expect(fresh.lastDeckZone, DeckZone.material);
       expect(
         fresh.db.select('SELECT photo FROM spoiler_cards').single['photo'],
         [1, 4, 9],

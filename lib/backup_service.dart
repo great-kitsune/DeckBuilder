@@ -9,7 +9,12 @@ import 'catalog.dart';
 
 const backupFormat = 2;
 const backupByteLimit = 384 * 1024 * 1024;
-const userSettings = ['thumbnailGrid', 'graphicsTheme', 'deckSwipeEdge'];
+const userSettings = [
+  'thumbnailGrid',
+  'graphicsTheme',
+  'deckSwipeEdge',
+  'lastDeckZone',
+];
 const _legacyUsers = {
   'decks': 'id,name',
   'spoiler_cards': 'id,name,norm,spoiler,active,effect,payload,photo',
