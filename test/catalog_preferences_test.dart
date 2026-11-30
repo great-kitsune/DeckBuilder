@@ -27,11 +27,14 @@ void main() {
       ['z', 'a'],
     );
     expect(first.thumbnailGrid, false);
+    expect(first.deckSwipeFromRight, false);
+    first.setMetadata('deckSwipeEdge', 'right');
     first.setMetadata('thumbnailGrid', '1');
     first.db.close();
     final reopened = Catalog(sqlite3.open(path));
     addTearDown(reopened.db.close);
     expect(reopened.thumbnailGrid, true);
+    expect(reopened.deckSwipeFromRight, true);
   });
 
   test(
