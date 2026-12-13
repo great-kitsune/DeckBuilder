@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:deck_builder/catalog.dart';
+import 'package:deck_builder/catalog_job.dart';
 import 'package:deck_builder/sync.dart';
+import 'package:deck_builder/sync_lock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -85,4 +88,47 @@ void main() {
       expect(live.inspect().damaged, 0);
     },
   );
+  test(
+    'SyncLock rejects concurrent acquisition without blocking and releases cleanly',
+    () async {
+      final first = await SyncLock.acquire(path);
+      expect(first, isNotNull);
+      final second = await SyncLock.acquire(path);
+      expect(second, isNull);
+      final fromIsolate = await _tryAcquireSyncLockInIsolate(path);
+      expect(fromIsolate, false);
+      await first!.close();
+      await first.close();
+      final afterRelease = await SyncLock.acquire(path);
+      expect(afterRelease, isNotNull);
+      await afterRelease!.close();
+    },
+  );
+  test('isSyncHeartbeatStale detects stale and missing timestamps', () {
+    final now = DateTime.utc(2026, 12, 13, 8, 0, 0);
+    expect(
+      isSyncHeartbeatStale(
+        now.subtract(const Duration(minutes: 2)).toIso8601String(),
+        now: now,
+      ),
+      false,
+    );
+    expect(
+      isSyncHeartbeatStale(
+        now.subtract(const Duration(minutes: 6)).toIso8601String(),
+        now: now,
+      ),
+      true,
+    );
+    expect(isSyncHeartbeatStale(null, now: now), true);
+    expect(isSyncHeartbeatStale('invalid', now: now), true);
+  });
 }
+
+Future<bool> _tryAcquireSyncLockInIsolate(String lockPath) =>
+    Isolate.run(() async {
+      final acquired = await SyncLock.acquire(lockPath);
+      if (acquired == null) return false;
+      await acquired.close();
+      return true;
+    });

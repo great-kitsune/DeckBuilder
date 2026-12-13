@@ -112,6 +112,16 @@ class _SyncControlsState extends State<SyncControls> {
   Timer? timer;
   sql.Row? job;
   bool submitting = false;
+  void _syncPolling(sql.Row? row) {
+    final active = submitting || ['queued', 'running'].contains(row?['status']);
+    if (active) {
+      timer ??= Timer.periodic(const Duration(seconds: 1), (_) => refresh());
+    } else {
+      timer?.cancel();
+      timer = null;
+    }
+  }
+
   void refresh() {
     final next = widget.catalog.db
         .select('SELECT * FROM sync_jobs ORDER BY rowid DESC LIMIT 1')
@@ -120,13 +130,16 @@ class _SyncControlsState extends State<SyncControls> {
         next?['status'] != job?['status']) {
       setState(() => job = next);
     }
+    _syncPolling(next);
   }
 
   @override
   void initState() {
     super.initState();
-    refresh();
-    timer = Timer.periodic(const Duration(seconds: 1), (_) => refresh());
+    job = widget.catalog.db
+        .select('SELECT * FROM sync_jobs ORDER BY rowid DESC LIMIT 1')
+        .firstOrNull;
+    _syncPolling(job);
   }
 
   @override
@@ -138,6 +151,7 @@ class _SyncControlsState extends State<SyncControls> {
   Future<void> perform(Future<void> Function() action) async {
     if (submitting) return;
     setState(() => submitting = true);
+    _syncPolling(job);
     try {
       await action();
     } finally {

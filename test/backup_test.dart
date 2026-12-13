@@ -128,4 +128,36 @@ void main() {
     expect(source.decks().length, 3);
     expect(source.thumbnailGrid, true);
   });
+  for (final full in [false, true]) {
+    test(
+      'streaming ${full ? 'full' : 'user'} backup and applyRestoreToFile work across connections',
+      () {
+        final zipPath = '${tmp.path}/stream-$full.zip';
+        createBackupToFile(path, full, '1.0+3', zipPath);
+        expect(File(zipPath).existsSync(), true);
+
+        final targetPath = '${tmp.path}/target-$full.sqlite';
+        final targetDb = sqlite3.open(targetPath);
+        targetDb.execute('PRAGMA journal_mode=WAL');
+        final target = Catalog(targetDb);
+        addTearDown(target.db.close);
+        target.createDeck('Before');
+
+        final scratch = Directory('${tmp.path}/scratch-$full')..createSync();
+        final plan = prepareRestoreFromFile(zipPath, full, scratch.path);
+        applyRestoreToFile(targetPath, plan);
+
+        expect(target.decks(), source.decks());
+        expect(target.thumbnailGrid, true);
+        expect(target.deckSwipeFromRight, true);
+        expect(target.lastDeckZone, DeckZone.material);
+        expect(
+          target.db.select('SELECT photo FROM spoiler_cards').single['photo'],
+          [1, 4, 9],
+        );
+        expect(target.updated, full ? 'yesterday' : null);
+        if (full) expect(target.inspect().damaged, 0);
+      },
+    );
+  }
 }

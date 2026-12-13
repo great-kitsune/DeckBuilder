@@ -12,7 +12,6 @@ import 'card_image.dart';
 import 'search_view.dart';
 import 'spoiler.dart';
 import 'catalog_job.dart';
-import 'sync.dart';
 import 'sync_lock.dart';
 import 'sync_labels.dart';
 import 'sync_history_view.dart';
@@ -148,23 +147,44 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
       return;
     }
     final id = row['id'] as String;
-    if (Platform.isAndroid &&
-        await Workmanager().isScheduledByUniqueName('$catalogTask-$id')) {
-      return;
+    final status = row['status'] as String;
+    WorkInfo? workInfo;
+    if (Platform.isAndroid) {
+      workInfo = await Workmanager().getWorkInfo(catalogWorkName(id));
+      final scheduledOrRunning =
+          workInfo?.state == WorkState.scheduled ||
+          workInfo?.state == WorkState.running;
+      if (status == 'queued' && scheduledOrRunning) {
+        return;
+      }
     }
     final lock = await SyncLock.acquire(path);
     if (lock == null) return;
     try {
-      if (mounted && catalog.job(id)?['status'] == row['status']) {
-        catalog.transaction(
-          () => catalog.endSync(
-            id,
-            SyncStatus.interrupted,
-            code: 'interrupted',
-            message: '마지막 안전 지점부터 재개할 수 있습니다.',
-          ),
-        );
+      final current = catalog.job(id);
+      if (!mounted || current?['status'] != status) return;
+      // If a running job lost its lock but Android has freshly scheduled a retry,
+      // allow WorkManager to run it unless the heartbeat has gone stale.
+      if (Platform.isAndroid &&
+          workInfo?.state == WorkState.scheduled &&
+          !isSyncHeartbeatStale(current?['updated_at'] as String?)) {
+        return;
       }
+      if (Platform.isAndroid &&
+          (workInfo?.state == WorkState.running ||
+              workInfo?.state == WorkState.scheduled)) {
+        try {
+          await Workmanager().cancelByUniqueName(catalogWorkName(id));
+        } catch (_) {}
+      }
+      catalog.transaction(
+        () => catalog.endSync(
+          id,
+          SyncStatus.interrupted,
+          code: 'interrupted',
+          message: '마지막 안전 지점부터 재개할 수 있습니다.',
+        ),
+      );
     } finally {
       await lock.close();
     }
@@ -180,7 +200,10 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
   Future<void> refreshWorkerOnResume() async {
     try {
       await recoverWorker();
-      if (mounted) readProgress();
+      if (mounted) {
+        readProgress();
+        watchProgress();
+      }
     } catch (_) {
       if (mounted) setState(() => status = '다운로드 상태를 확인할 수 없습니다.');
     }
@@ -226,17 +249,28 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     readProgress();
+    watchProgress();
     try {
       if (Platform.isAndroid) {
         await Workmanager().registerOneOffTask(
-          '$catalogTask-$id',
+          catalogWorkName(id),
           catalogTask,
           inputData: {'path': path, 'id': id},
-          existingWorkPolicy: ExistingWorkPolicy.keep,
+          existingWorkPolicy: ExistingWorkPolicy.replace,
+          expedited: true,
+          outOfQuotaPolicy: OutOfQuotaPolicy.runAsNonExpeditedWorkRequest,
+          foregroundServiceConfig: catalogForegroundServiceConfig(),
           constraints: Constraints(networkType: NetworkType.connected),
         );
       } else {
-        await downloadOnDesktop(path, id);
+        unawaited(
+          downloadOnDesktop(
+            path,
+            id,
+          ).then((_) {}, onError: (_) {}).whenComplete(() {
+            if (mounted) unawaited(refreshWorkerOnResume());
+          }),
+        );
       }
     } catch (_) {
       if (!mounted) return;
@@ -244,7 +278,10 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
         await recoverWorker();
       }
     }
-    if (mounted) readProgress();
+    if (mounted) {
+      readProgress();
+      watchProgress();
+    }
   }
 
   String? lastJobStamp;
@@ -258,19 +295,28 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
         : "${row['id']}|${row['status']}|${row['updated_at']}";
     if (stamp == lastJobStamp) return;
     lastJobStamp = stamp;
+    final active = row != null && ['running', 'queued'].contains(row['status']);
     setState(() {
       if (catalog.updated != lastUpdated) {
         revision.value++;
         lastUpdated = catalog.updated;
       }
-      busy = row != null && ['running', 'queued'].contains(row['status']);
+      busy = active;
       status = row == null ? '' : jobLabel(row);
     });
+    if (!active) {
+      progressTimer?.cancel();
+      progressTimer = null;
+    }
   }
 
   void watchProgress() {
-    progressTimer?.cancel();
-    progressTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    if (!busy) {
+      progressTimer?.cancel();
+      progressTimer = null;
+      return;
+    }
+    progressTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) readProgress();
     });
   }
@@ -427,7 +473,11 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
                     (job['phase'] != 'applying' || job['status'] != 'running'))
                   TextButton(
                     onPressed: () async {
-                      await cancelSync(path, library, job['id'] as String);
+                      await cancelCatalogSync(
+                        path,
+                        library,
+                        job['id'] as String,
+                      );
                       if (mounted) readProgress();
                     },
                     child: const Text('다운로드 취소'),
@@ -529,8 +579,14 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver {
                                     library,
                                     update: update,
                                     inspect: checkIntegrity,
-                                    cancel: (id) =>
-                                        cancelSync(path, library, id),
+                                    cancel: (id) async {
+                                      await cancelCatalogSync(
+                                        path,
+                                        library,
+                                        id,
+                                      );
+                                      if (mounted) readProgress();
+                                    },
                                   ),
                                 ),
                               ),
