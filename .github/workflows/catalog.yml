@@ -51,6 +51,12 @@ jobs:
       download: ${{ steps.bundle.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Ensure unzip is available for flutter-action
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y
+          }
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.38.7'
