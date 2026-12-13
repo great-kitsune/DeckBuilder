@@ -1,36 +1,39 @@
-import 'dart:io';
 import 'package:sqlite3/sqlite3.dart';
 
-// POSIX file locks alone are process-scoped. The auxiliary SQLite writer
-// also excludes other isolates/connections in the same process.
+// Non-blocking exclusive lock backed by SQLite's per-inode (intra-process) and
+// OS (inter-process) locking. Avoids blocking File.lock() calls on the UI thread
+// and POSIX fcntl close-releases-all hazards across isolates in the same process.
 class SyncLock {
   final Database guard;
-  final RandomAccessFile file;
-  SyncLock._(this.guard, this.file);
+  bool _closed = false;
+  SyncLock._(this.guard);
+
   static Future<SyncLock?> acquire(String path) async {
     final guard = sqlite3.open('$path.sync-guard');
     try {
+      guard.execute('PRAGMA busy_timeout=0');
       guard.execute('BEGIN IMMEDIATE');
+      return SyncLock._(guard);
     } on SqliteException catch (e) {
       guard.close();
-      if (e.resultCode == 5 || e.resultCode == 6) return null;
+      final code = e.resultCode & 255;
+      if (code == 5 || code == 6) return null;
       rethrow;
-    }
-    RandomAccessFile? file;
-    try {
-      file = await File('$path.sync-lock').open(mode: FileMode.append);
-      await file.lock(FileLock.exclusive);
-      return SyncLock._(guard, file);
     } catch (_) {
-      await file?.close();
       guard.close();
       rethrow;
     }
   }
 
   Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
     try {
-      await file.close();
+      if (!guard.autocommit) {
+        guard.execute('ROLLBACK');
+      }
+    } catch (_) {
+      // Closing the connection releases the lock even if rollback fails.
     } finally {
       guard.close();
     }

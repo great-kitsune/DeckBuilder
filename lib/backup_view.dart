@@ -1,21 +1,49 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'catalog.dart';
 import 'sync_lock.dart';
 import 'sync.dart' show discardScratch;
 import 'backup_service.dart';
 
-Future<Uint8List> _snapshot(String path, bool full, String version) =>
-    Isolate.run(() => createBackup(path, full, version));
+const _backupFileChannel = MethodChannel(
+  'com.greatkitsune.deck_builder/backup_file',
+);
 
-Future<BackupPreview> _preview(Uint8List bytes, bool full, String scratch) =>
-    Isolate.run(() => prepareRestore(bytes, full, scratch));
+Future<void> _snapshotToFile(
+  String path,
+  bool full,
+  String version,
+  String outputZipPath,
+) => Isolate.run(() => createBackupToFile(path, full, version, outputZipPath));
+
+Future<BackupPreview> _previewFile(String zipPath, bool full, String scratch) =>
+    Isolate.run(() => prepareRestoreFromFile(zipPath, full, scratch));
+
+Future<void> _applyToFile(String path, BackupPreview plan) =>
+    Isolate.run(() => applyRestoreToFile(path, plan));
+
+Future<void> _streamXFileToDisk(XFile file, File destination) async {
+  final sink = destination.openWrite();
+  var written = 0;
+  try {
+    await for (final chunk in file.openRead()) {
+      written += chunk.length;
+      if (written > backupByteLimit) {
+        throw const FormatException('백업 파일이 너무 큽니다.');
+      }
+      sink.add(chunk);
+    }
+    await sink.flush();
+  } finally {
+    await sink.close();
+  }
+}
 
 class BackupView extends StatefulWidget {
   final Widget? syncControls;
@@ -40,17 +68,40 @@ class _BackupViewState extends State<BackupView> {
     final info = await PackageInfo.fromPlatform();
     final version = '${info.version}+${info.buildNumber}';
     final path = widget.path;
-    final bytes = await _snapshot(path, full, version);
-    if (!mounted) return false;
-    final file = await FilePicker.platform.saveFile(
-      dialogTitle: recovery ? '교체 전 복구용 백업 저장' : '백업 저장',
-      fileName:
-          '${recovery ? 'recovery' : 'backup'}-${full ? 'full' : 'user'}-${DateTime.now().millisecondsSinceEpoch}.deckbuilder-backup.zip',
-      type: FileType.custom,
-      allowedExtensions: ['zip'],
-      bytes: bytes,
-    );
-    return file != null;
+    final fileName =
+        '${recovery ? 'recovery' : 'backup'}-${full ? 'full' : 'user'}-${DateTime.now().millisecondsSinceEpoch}.deckbuilder-backup.zip';
+    final scratch = await Directory.systemTemp.createTemp('deck-export-');
+    try {
+      final zipPath = '${scratch.path}/$fileName';
+      await _snapshotToFile(path, full, version, zipPath);
+      if (!mounted) return false;
+      if (Platform.isAndroid) {
+        final saved = await _backupFileChannel
+            .invokeMethod<bool>('saveFileFromPath', {
+              'sourcePath': zipPath,
+              'fileName': fileName,
+              'mimeType': 'application/zip',
+            });
+        return saved == true;
+      }
+      final destination = await FilePicker.platform.saveFile(
+        dialogTitle: recovery ? '교체 전 복구용 백업 저장' : '백업 저장',
+        fileName: fileName,
+        type: FileType.custom,
+        allowedExtensions: ['zip'],
+      );
+      if (destination == null) return false;
+      final outSink = File(destination).openWrite();
+      try {
+        await outSink.addStream(File(zipPath).openRead());
+        await outSink.flush();
+      } finally {
+        await outSink.close();
+      }
+      return true;
+    } finally {
+      if (await scratch.exists()) await scratch.delete(recursive: true);
+    }
   }
 
   Future<void> restore(bool full) async {
@@ -67,10 +118,12 @@ class _BackupViewState extends State<BackupView> {
     if (await file.length() > backupByteLimit) {
       throw const FormatException('백업 파일이 너무 큽니다.');
     }
-    final Uint8List bytes = await file.readAsBytes();
     final scratch = await Directory.systemTemp.createTemp('deck-restore-');
     try {
-      final plan = await _preview(bytes, full, scratch.path);
+      final incoming = File('${scratch.path}/incoming.zip');
+      await _streamXFileToDisk(file, incoming);
+      final plan = await _previewFile(incoming.path, full, scratch.path);
+      if (await incoming.exists()) await incoming.delete();
       if (!mounted) return;
       final yes = await showDialog<bool>(
         context: context,
@@ -115,7 +168,7 @@ class _BackupViewState extends State<BackupView> {
             revision) {
           throw StateError('저장 중 DB가 변경되었습니다. 다시 시도하세요.');
         }
-        applyRestore(widget.catalog, plan);
+        await _applyToFile(widget.path, plan);
         if (full && pending != null) {
           discardScratch(widget.path, pending['id'] as String);
         }

@@ -466,7 +466,9 @@ Future<void> updateCatalog(
   if (lock == null) return;
   final httpClient = client ?? http.Client();
   try {
-    final live = Catalog(sqlite3.open(path));
+    final liveDb = sqlite3.open(path);
+    liveDb.execute('PRAGMA journal_mode=WAL');
+    final live = Catalog(liveDb);
     try {
       final id =
           jobId ??
